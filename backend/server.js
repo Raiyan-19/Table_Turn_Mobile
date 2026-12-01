@@ -27,6 +27,17 @@ app.use(cors({
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+// Ensure database access is available for both local server and Vercel requests.
+app.use((req, res, next) => {
+  connectDB().then(() => next()).catch((err) => {
+    console.error('[MongoDB] Request connection failed:', err.message);
+    res.status(503).json({
+      success: false,
+      message: 'Database temporarily unavailable.',
+    });
+  });
+});
+
 if (process.env.NODE_ENV !== 'test') {
   app.use(morgan('dev'));
 }

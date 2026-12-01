@@ -98,6 +98,17 @@ flowchart TD
    ```
    The backend will start on `http://localhost:5000` (or `http://10.0.2.2:5000` when accessed from the Android Emulator).
 
+#### Deploying the backend to Vercel
+
+1. Import this Git repository into Vercel and set the project's **Root Directory** to `backend`.
+2. Add the backend environment variables in Vercel's project settings. At minimum, configure `MONGO_URI` with your MongoDB Atlas connection string and a unique, strong `JWT_SECRET`. Add `ADMIN_EMAIL` and `GOOGLE_CLIENT_ID` if your deployment uses those features. Do not upload `.env` or commit production secrets.
+3. Deploy the project. Vercel detects the Express app exported from `server.js`; no separate Flutter deployment or `vercel.json` is required. The API connects to MongoDB on requests and reuses an existing connection when the serverless instance is warm.
+4. Verify the deployment at `https://<your-vercel-domain>/api/health`.
+5. Build the Android app with the deployed API URL:
+   ```bash
+   flutter build appbundle --release --dart-define=API_BASE_URL=https://<your-vercel-domain>/api
+   ```
+
 ---
 
 ### 3. Pre-Seeded Accounts for Immediate Testing
