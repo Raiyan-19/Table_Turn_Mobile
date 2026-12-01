@@ -92,17 +92,21 @@ async function runLiveVerification() {
   if (signupRes.body.user.isEmailVerified !== false) {
     throw new Error('New account should start unverified.');
   }
-  console.log(`✔ [5/6] New User Registration: SUCCESS (201 Created, Email=${newEmail}, devOtp=${signupRes.body.devOtp}).`);
+  const signupOtp = signupRes.body.devOtp;
+  if (!signupOtp) {
+    throw new Error('No development OTP returned. Configure SMTP or run outside production.');
+  }
+  console.log(`✔ [5/6] New User Registration: SUCCESS (201 Created, Email=${newEmail}).`);
 
-  // 6. OTP Verification (using dev code 123456)
+  // 6. Verify using the OTP returned in non-production mode.
   const verifyRes = await request('POST', '/auth/verify-otp', {
     email: newEmail,
-    otp: '123456',
+    otp: signupOtp,
   });
   if (verifyRes.status !== 200 || !verifyRes.body.user.isEmailVerified) {
     throw new Error(`OTP verification failed: ${JSON.stringify(verifyRes.body)}`);
   }
-  console.log(`✔ [6/6] OTP Verification (Code: 123456): SUCCESS (200 OK, isEmailVerified=${verifyRes.body.user.isEmailVerified}).`);
+  console.log(`✔ [6/6] OTP Verification: SUCCESS (200 OK, isEmailVerified=${verifyRes.body.user.isEmailVerified}).`);
 
   // 7. Post-Verification Login for new user
   const newLoginRes = await request('POST', '/auth/login', {

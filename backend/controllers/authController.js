@@ -1,6 +1,8 @@
+const crypto = require('crypto');
 const { OAuth2Client } = require('google-auth-library');
 const User = require('../models/User');
 const { signToken } = require('../config/jwt');
+const { sendCodeEmail } = require('../services/emailService');
 
 // Admin email allowlist from environment
 const ADMIN_EMAILS = (process.env.ADMIN_EMAIL || 'admin@tableturn.app')
@@ -14,7 +16,7 @@ const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
  * Generate 6-digit numeric OTP code.
  */
 function generateOtp() {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  return crypto.randomInt(100000, 1000000).toString();
 }
 
 /**
@@ -57,9 +59,9 @@ async function register(req, res) {
       assignedRole = 'admin';
     }
 
-    // Generate initial email verification OTP (valid for 15 minutes)
+    // Generate initial email verification OTP (valid for 10 minutes)
     const otp = generateOtp();
-    const otpExpires = new Date(Date.now() + 15 * 60 * 1000);
+    const otpExpires = new Date(Date.now() + 10 * 60 * 1000);
 
     const newUser = new User({
       name: name.trim(),
@@ -72,6 +74,11 @@ async function register(req, res) {
       isEmailVerified: false,
     });
 
+    const emailSent = await sendCodeEmail({
+      to: normalizedEmail,
+      code: otp,
+      purpose: 'verification',
+    });
     await newUser.save();
 
     // Generate session JWT
@@ -81,18 +88,23 @@ async function register(req, res) {
       role: newUser.role,
     });
 
-    console.log(`[Auth] User registered: ${newUser.email} (Role: ${newUser.role}, OTP: ${otp})`);
+    console.log(`[Auth] User registered: ${newUser.email} (Role: ${newUser.role})`);
 
     return res.status(201).json({
       success: true,
       message: 'Account registered successfully. Please verify your OTP.',
       token,
       user: newUser.toJSON(),
-      // In development mode, provide OTP in response for seamless test verification
-      ...(process.env.NODE_ENV !== 'production' && { devOtp: otp }),
+      ...(process.env.NODE_ENV !== 'production' && !emailSent && { devOtp: otp }),
     });
   } catch (err) {
     console.error('[Auth Error] register:', err);
+    if (err.code && err.code.startsWith('EMAIL_')) {
+      return res.status(503).json({
+        success: false,
+        message: 'Email delivery is unavailable. Please try again later.',
+      });
+    }
     return res.status(500).json({
       success: false,
       message: 'An error occurred during registration. Please try again.',
@@ -151,10 +163,18 @@ async function login(req, res) {
     // If user's email is not yet verified, issue an OTP for verification
     let devOtp;
     if (!user.isEmailVerified) {
-      devOtp = generateOtp();
-      user.otpCode = devOtp;
-      user.otpExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
+      const otp = generateOtp();
+      const emailSent = await sendCodeEmail({
+        to: user.email,
+        code: otp,
+        purpose: 'verification',
+      });
+      user.otpCode = otp;
+      user.otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
       await user.save();
+      if (!emailSent) {
+        devOtp = otp;
+      }
     }
 
     // Generate fresh session JWT
@@ -175,6 +195,12 @@ async function login(req, res) {
     });
   } catch (err) {
     console.error('[Auth Error] login:', err);
+    if (err.code && err.code.startsWith('EMAIL_')) {
+      return res.status(503).json({
+        success: false,
+        message: 'Email delivery is unavailable. Please try again later.',
+      });
+    }
     return res.status(500).json({
       success: false,
       message: 'An error occurred during sign in.',
@@ -302,19 +328,28 @@ async function sendOtp(req, res) {
     }
 
     const otp = generateOtp();
+    const emailSent = await sendCodeEmail({
+      to: user.email,
+      code: otp,
+      purpose: 'verification',
+    });
     user.otpCode = otp;
-    user.otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+    user.otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
     await user.save();
-
-    console.log(`[OTP Sent] Email: ${user.email}, Code: ${otp}`);
 
     return res.status(200).json({
       success: true,
       message: 'Verification code sent to your email.',
-      ...(process.env.NODE_ENV !== 'production' && { devOtp: otp }),
+      ...(process.env.NODE_ENV !== 'production' && !emailSent && { devOtp: otp }),
     });
   } catch (err) {
     console.error('[Auth Error] sendOtp:', err);
+    if (err.code && err.code.startsWith('EMAIL_')) {
+      return res.status(503).json({
+        success: false,
+        message: 'Email delivery is unavailable. Please try again later.',
+      });
+    }
     return res.status(500).json({ success: false, message: 'Failed to send OTP.' });
   }
 }
@@ -340,26 +375,24 @@ async function verifyOtp(req, res) {
     }
 
     const trimmedOtp = otp.trim();
-    const isDevOtp = process.env.NODE_ENV !== 'production' && trimmedOtp === '123456';
     const isMatchingOtp = user.otpCode && user.otpCode === trimmedOtp;
 
-    if (!isDevOtp && !isMatchingOtp) {
+    if (!isMatchingOtp) {
       return res.status(400).json({
         success: false,
         message: 'Invalid verification code. Please check and try again.',
       });
     }
 
-    if (!isDevOtp && user.otpExpiresAt && user.otpExpiresAt < new Date()) {
+    if (!user.otpExpiresAt || user.otpExpiresAt < new Date()) {
       return res.status(400).json({
         success: false,
         message: 'Verification code has expired. Please request a new one.',
       });
     }
 
-    // Mark email and phone as verified
+    // This code verifies the email address, not the phone number.
     user.isEmailVerified = true;
-    user.isPhoneVerified = true;
     user.otpCode = null;
     user.otpExpiresAt = null;
     await user.save();
@@ -407,19 +440,28 @@ async function forgotPassword(req, res) {
     }
 
     const resetOtp = generateOtp();
+    const emailSent = await sendCodeEmail({
+      to: user.email,
+      code: resetOtp,
+      purpose: 'password-reset',
+    });
     user.resetPasswordToken = resetOtp;
     user.resetPasswordExpires = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
     await user.save();
 
-    console.log(`[Password Reset] User: ${user.email}, Reset Code: ${resetOtp}`);
-
     return res.status(200).json({
       success: true,
       message: 'Password reset instructions have been sent.',
-      ...(process.env.NODE_ENV !== 'production' && { devResetCode: resetOtp }),
+      ...(process.env.NODE_ENV !== 'production' && !emailSent && { devResetCode: resetOtp }),
     });
   } catch (err) {
     console.error('[Auth Error] forgotPassword:', err);
+    if (err.code && err.code.startsWith('EMAIL_')) {
+      return res.status(503).json({
+        success: false,
+        message: 'Email delivery is unavailable. Please try again later.',
+      });
+    }
     return res.status(500).json({ success: false, message: 'Failed to process request.' });
   }
 }
