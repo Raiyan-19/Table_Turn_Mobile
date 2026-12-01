@@ -153,8 +153,7 @@ flowchart TD
    flutter run -d chrome
    ```
 
-> **Note on Android Emulator Network:**
-> `ApiService.baseUrl` automatically uses `http://10.0.2.2:5000/api` when running inside an Android emulator to cleanly bridge to the host machine's `localhost:5000`. On iOS Simulator or desktop/web, it routes to `http://localhost:5000/api`.
+> **Note on API URLs:** The app defaults to the deployed Vercel API at `https://table-turn-mobile.vercel.app/api`. For local development, override it with `--dart-define=API_BASE_URL=http://10.0.2.2:5000/api` on an Android emulator, or `--dart-define=API_BASE_URL=http://localhost:5000/api` on desktop/web. The MongoDB connection string belongs only in the backend environment, never in the app.
 
 ---
 

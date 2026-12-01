@@ -31,8 +31,8 @@ class ApiService {
     if (envUrl.isNotEmpty) {
       return envUrl.endsWith('/') ? envUrl.substring(0, envUrl.length - 1) : envUrl;
     }
-    // Default production Render backend URL
-    return 'https://tableturn-api-k533.onrender.com/api';
+    // Default production Vercel backend URL
+    return 'https://table-turn-mobile.vercel.app/api';
   }
 
   static bool _isTestMode() {
